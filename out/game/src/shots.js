@@ -40,6 +40,30 @@ function stand(game, x, y, z, facing, gravityDir = -1) {
   game.player.pitch = 0;
 }
 
+/**
+ * Turns the player toward a world point and runs the game's own camera sync, so
+ * the crosshair ray, the highlight and the compass all agree with the view.
+ */
+function lookAt(game, target) {
+  const eye = game.player.eyePosition(new THREE.Vector3());
+  const dx = target.x - eye.x;
+  const dy = target.y - eye.y;
+  const dz = target.z - eye.z;
+  game.player.yaw = Math.atan2(-dx, -dz);
+  game.player.pitch = Math.atan2(dy, Math.hypot(dx, dz));
+  game.updateCamera(0);
+}
+
+/** Freezes the game's own flip-flash keyframe at mid-animation for the shot. */
+function freezeFlipFlash() {
+  const flash = document.getElementById('flip-flash');
+  flash.classList.remove('run');
+  void flash.offsetWidth;
+  flash.classList.add('run');
+  flash.style.animationDelay = '-0.06s';
+  flash.style.animationPlayState = 'paused';
+}
+
 function enterPlay(game) {
   game.state = 'playing';
   game.frozen = true;
@@ -180,36 +204,60 @@ export function applyShot(game, name) {
       enterPlay(game);
       const crown = UPPER_ISLANDS[0];
       const base = crown.base;
-      // Stand on the inverted island's rim and look out at the lower isles: in
-      // this flipped view they hang in the sky, which is the whole twist.
-      stand(game, crown.x + 2.5, base - 0.9, crown.z + crown.r - 2.5, 0, 1);
+      // Mid-flip in the air above the isles: gravity has reversed and the view
+      // is still rolling over, so the whole world hangs at an angle while the
+      // flip flash is at its brightest. The lower isles and the inverted
+      // crown above are both in frame.
+      stand(game, crown.x + 6, 26, crown.z + 11, 0, 1);
+      game.player.roll = 1.95;
+      game.player.rollTarget = 1.95;
+      game.player.grounded = false;
       stats(game, { crystals: 3, timeLeft: 166, charges: 2, gravityDir: 1 });
       game.applyFill(1);
-      aim(game, { x: -5, y: 4, z: -12 }, Math.PI);
-      finish();
+      game.hud.pulseFlip();
+      freezeFlipFlash();
+      game.fovKick = 7;
+      aim(game, { x: crown.x - 1, y: 2, z: crown.z - 4 }, 1.95);
+      finish(120);
       break;
     }
 
     case 'build': {
       enterPlay(game);
       stageBuild(game);
-      const hearth = LOWER_ISLANDS[0];
-      stand(game, 12.4, 6.9, 7.2, 0);
+      // Stand on the island floor below the tower, break the block at the
+      // crosshair (throwing real debris), then settle the crosshair on the next
+      // block so the highlight outline is drawn for the capture.
+      stand(game, 12.5, 0.95, 6.5, 0);
       stats(game, { crystals: 4, timeLeft: 141, charges: 2 });
-      game.camera.position.set(15.4, 9.8, 12.6);
-      game.camera.rotation.set(0, 0, 0);
-      game.camera.lookAt(hearth.x + 8.4, 3.2, hearth.z + 2.4);
-      game.camera.fov = 60;
-      game.camera.updateProjectionMatrix();
-      finish();
+      game.selectBlock(5);
+      lookAt(game, { x: 9.5, y: 4.5, z: 2.5 });
+      game.aim();
+      game.breakBlock();
+      lookAt(game, { x: 9.5, y: 3.4, z: 2.5 });
+      game.aim();
+      game.updateHighlight();
+      game.updateCompass();
+      // Let the debris fly for a moment, but capture before it fades out.
+      finish(150);
       break;
     }
 
     case 'win': {
       enterPlay(game);
+      // The real end state: every crystal claimed, the HUD hidden, the win card
+      // showing 6 / 6. The camera frames the isles behind it.
       game.collected = RULES.crystalsNeeded;
       game.timeLeft = 97;
+      game.player.charges = 8;
+      game.world.crystals.forEach((crystal) => {
+        crystal.collected = true;
+        game.showCrystal(crystal, false);
+      });
+      game.hud.setCrystals(game.collected);
+      game.hud.setFlips(game.player.charges);
       game.score = game.computeScore();
+      game.hud.setScore(game.score);
       game.win();
       game.camera.position.set(27, 16, 32);
       game.camera.rotation.set(0, 0, 0);
