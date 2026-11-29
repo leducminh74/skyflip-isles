@@ -299,7 +299,7 @@ canvas#scene {
   mix-blend-mode: screen;
 }
 
-#flip-flash.run { animation: flip-flash 0.6s ease-out; }
+#flip-flash.run { animation: flip-flash 0.42s ease-out; }
 
 @keyframes flip-flash {
   0% { opacity: 0.9; }

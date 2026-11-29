@@ -68,6 +68,9 @@ class Game {
     this.blocksMined = 0;
     this.timerAccumulator = 0;
     this.fovKick = 0;
+    this.flipTilt = 0;
+    this.flipTiltDuration = 0.42;
+    this.flipTiltDir = 1;
     this.baseFov = DEFAULTS.fov;
     this.fillMix = 0;
     this.settingsOrigin = 'title';
@@ -509,6 +512,33 @@ class Game {
     this.hud.setFlips(this.player.charges);
     this.hud.setFlipped(this.player.gravityDir > 0);
     this.fovKick = 8;
+    // A short camera roll past the new orientation plus a ring of light at the
+    // player's feet. Purely visual: movement and input keep running.
+    this.flipTilt = this.flipTiltDuration;
+    this.flipTiltDir = this.player.rollTarget > Math.PI / 2 ? 1 : -1;
+    this.spawnFlipBurst();
+  }
+
+  spawnFlipBurst() {
+    const colour = new THREE.Color(0xd8f8ff);
+    const { x, y, z } = this.player.position;
+    const ringY = y + this.player.upSign * 0.35;
+    for (let i = 0; i < 18; i += 1) {
+      if (this.sparks.length >= 120) this.sparks.shift();
+      const angle = (i / 18) * Math.PI * 2 + Math.random() * 0.3;
+      const speed = 1.8 + Math.random() * 2.6;
+      this.sparks.push({
+        x,
+        y: ringY + (Math.random() - 0.5) * 0.6,
+        z,
+        vx: Math.cos(angle) * speed,
+        vy: this.player.upSign * (0.8 + Math.random() * 2.4),
+        vz: Math.sin(angle) * speed,
+        life: 0.3 + Math.random() * 0.16,
+        max: 0.46,
+        colour,
+      });
+    }
   }
 
   /**
@@ -786,7 +816,16 @@ class Game {
     this.camera.position.copy(eye);
     const bob = this.player.grounded ? Math.sin(this.player.walkPhase * 2.2) * 0.035 : 0;
     this.camera.position.y += bob * this.player.upSign;
-    this.camera.rotation.set(this.player.pitch, this.player.yaw, this.player.roll);
+
+    // The flip tilt is a single quick sine roll that starts and ends at zero,
+    // so it never leaves the view cocked once the effect is over.
+    let tilt = 0;
+    if (this.flipTilt > 0) {
+      const progress = 1 - this.flipTilt / this.flipTiltDuration;
+      tilt = Math.sin(progress * Math.PI) * 0.17 * this.flipTiltDir;
+      this.flipTilt = Math.max(0, this.flipTilt - dt);
+    }
+    this.camera.rotation.set(this.player.pitch, this.player.yaw, this.player.roll + tilt);
 
     const targetFov = this.baseFov + this.fovKick;
     this.fovKick = Math.max(0, this.fovKick - dt * 30);
