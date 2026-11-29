@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skyflip Isles</title>
+<meta name="description" content="Skyflip Isles — a voxel sandbox in the sky where gravity flips.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<canvas id="scene" aria-label="Skyflip Isles game view"></canvas>
+
+<div id="hud" class="hidden" aria-live="polite">
+  <div class="hud-top">
+    <div class="panel crest" title="Gravity crystals collected">
+      <span class="diamond" aria-hidden="true"></span>
+      <span class="crest-count"><span id="crystal-count">0</span><span class="slash">/</span><span id="crystal-total">6</span></span>
+      <span class="label">crystals</span>
+    </div>
+
+    <div id="gravity-tag">GRAVITY ↓ DOWN</div>
+
+    <div class="hud-right">
+      <div class="panel stat">
+        <span class="label">time</span>
+        <span id="timer" class="value">5:00</span>
+      </div>
+      <div class="panel stat">
+        <span class="label">score</span>
+        <span id="score" class="value">0</span>
+      </div>
+      <div class="panel stat flips" title="Flip charges — one per crystal">
+        <span class="label">flips</span>
+        <span id="flip-count" class="value">2</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="compass" class="hidden" aria-hidden="true">
+    <span id="compass-needle">
+      <svg viewBox="0 0 32 32" focusable="false">
+        <path d="M16 3 L24.5 27 L16 21.5 L7.5 27 Z" />
+      </svg>
+    </span>
+    <span id="compass-distance">0 blocks</span>
+  </div>
+
+  <div id="crosshair" aria-hidden="true"></div>
+
+  <div id="hotbar-wrap">
+    <div id="block-name">Cloudstone</div>
+    <div id="hotbar"></div>
+    <div class="hotbar-hint">1–6 or scroll to choose · left click break · right click place</div>
+  </div>
+</div>
+
+<div id="flip-flash" aria-hidden="true"></div>
+
+<div id="title-screen" class="overlay title-overlay">
+  <div class="title-glow" aria-hidden="true"></div>
+  <div class="title-inner">
+    <p class="eyebrow"><span class="pip"></span> A voxel sandbox in the sky</p>
+    <h1>Skyflip<span>Isles</span></h1>
+    <p class="tagline">Six gravity crystals drift between the floating isles. Fall up, build out, and claim the sky before the clock burns out.</p>
+    <div class="control-grid">
+      <div><kbd>W A S D</kbd><span>move</span></div>
+      <div><kbd>Mouse</kbd><span>look</span></div>
+      <div><kbd>Space</kbd><span>jump</span></div>
+      <div><kbd>F</kbd><span>flip gravity</span></div>
+      <div><kbd>L / R click</kbd><span>break / place</span></div>
+      <div><kbd>R</kbd><span>restart</span></div>
+      <div><kbd>1–6 / scroll</kbd><span>choose block</span></div>
+    </div>
+    <div class="button-row">
+      <button id="play-button" type="button">Enter the isles <span aria-hidden="true">→</span></button>
+      <button id="settings-button" class="ghost-button" type="button">Settings</button>
+    </div>
+    <p class="fineprint">Each crystal grants one flip. Collect all six to win. The drop below has no floor.</p>
+  </div>
+</div>
+
+<div id="pause-screen" class="overlay pause-overlay hidden">
+  <div class="pause-card">
+    <p class="eyebrow">Gravity waits</p>
+    <h2>Paused</h2>
+    <p>Click anywhere to keep building.</p>
+    <div class="button-row">
+      <button id="resume-button" type="button">Resume</button>
+      <button id="pause-settings-button" class="ghost-button" type="button">Settings</button>
+    </div>
+  </div>
+</div>
+
+<div id="settings-screen" class="overlay settings-overlay hidden">
+  <div class="settings-card">
+    <p class="eyebrow"><span class="pip"></span> Tune the flight</p>
+    <h2>Settings</h2>
+
+    <div class="setting">
+      <label for="set-sensitivity">Mouse sensitivity</label>
+      <input id="set-sensitivity" class="setting-range" type="range" min="0.0004" max="0.0036" step="0.0001" value="0.0012">
+      <output id="set-sensitivity-value" for="set-sensitivity">100%</output>
+    </div>
+
+    <div class="setting">
+      <label for="set-invert">Invert mouse Y</label>
+      <button id="set-invert" class="toggle" type="button" role="switch" aria-checked="false">
+        <span class="toggle-track"><span class="toggle-knob"></span></span>
+        <span class="toggle-state">Off</span>
+      </button>
+    </div>
+
+    <div class="setting">
+      <label for="set-volume">Volume</label>
+      <input id="set-volume" class="setting-range" type="range" min="0" max="100" step="1" value="80">
+      <output id="set-volume-value" for="set-volume">80%</output>
+      <button id="set-mute" class="toggle toggle-compact" type="button" aria-pressed="false">Mute</button>
+    </div>
+
+    <div class="setting">
+      <label for="set-fov">Field of view</label>
+      <input id="set-fov" class="setting-range" type="range" min="60" max="100" step="1" value="72">
+      <output id="set-fov-value" for="set-fov">72°</output>
+    </div>
+
+    <div class="settings-controls">
+      <p class="label">Controls</p>
+      <div class="control-grid">
+        <div><kbd>W A S D</kbd><span>move</span></div>
+        <div><kbd>Mouse</kbd><span>look</span></div>
+        <div><kbd>Space</kbd><span>jump</span></div>
+        <div><kbd>F</kbd><span>flip gravity</span></div>
+        <div><kbd>L / R click</kbd><span>break / place</span></div>
+        <div><kbd>R</kbd><span>restart</span></div>
+        <div><kbd>1–6 / scroll</kbd><span>choose block</span></div>
+      </div>
+    </div>
+
+    <button id="settings-close" type="button" class="ghost-button">Back</button>
+  </div>
+</div>
+
+<div id="end-screen" class="overlay end-overlay hidden">
+  <div class="end-card">
+    <p class="eyebrow" id="end-subtitle">The sky has a verdict</p>
+    <h2 id="end-title">Lost to the Sky</h2>
+    <div id="end-stats" class="end-stats"></div>
+    <button id="again-button" type="button">Flip again <kbd>R</kbd></button>
+  </div>
+</div>
+
+<script type="importmap">
+  { "imports": { "three": "./vendor/three.module.min.js" } }
+</script>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
