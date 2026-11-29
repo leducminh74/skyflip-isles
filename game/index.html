@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skyflip Isles</title>
+<meta name="description" content="Skyflip Isles — a voxel sandbox in the sky where gravity flips.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<canvas id="scene" aria-label="Skyflip Isles game view"></canvas>
+
+<div id="hud" class="hidden" aria-live="polite">
+  <div class="hud-top">
+    <div class="panel crest" title="Gravity crystals collected">
+      <span class="diamond" aria-hidden="true"></span>
+      <span class="crest-count"><span id="crystal-count">0</span><span class="slash">/</span><span id="crystal-total">6</span></span>
+      <span class="label">crystals</span>
+    </div>
+
+    <div id="gravity-tag">GRAVITY ↓ DOWN</div>
+
+    <div class="hud-right">
+      <div class="panel stat">
+        <span class="label">time</span>
+        <span id="timer" class="value">5:00</span>
+      </div>
+      <div class="panel stat">
+        <span class="label">score</span>
+        <span id="score" class="value">0</span>
+      </div>
+      <div class="panel stat flips" title="Flip charges — one per crystal">
+        <span class="label">flips</span>
+        <span id="flip-count" class="value">2</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="crosshair" aria-hidden="true"></div>
+
+  <div id="hotbar-wrap">
+    <div id="block-name">Cloudstone</div>
+    <div id="hotbar"></div>
+    <div class="hotbar-hint">1–6 or scroll to choose · left click break · right click place</div>
+  </div>
+</div>
+
+<div id="flip-flash" aria-hidden="true"></div>
+
+<div id="title-screen" class="overlay title-overlay">
+  <div class="title-glow" aria-hidden="true"></div>
+  <div class="title-inner">
+    <p class="eyebrow"><span class="pip"></span> A voxel sandbox in the sky</p>
+    <h1>Skyflip<span>Isles</span></h1>
+    <p class="tagline">Six gravity crystals drift between the floating isles. Fall up, build out, and claim the sky before the clock burns out.</p>
+    <div class="control-grid">
+      <div><kbd>W A S D</kbd><span>move</span></div>
+      <div><kbd>Mouse</kbd><span>look</span></div>
+      <div><kbd>Space</kbd><span>jump</span></div>
+      <div><kbd>F</kbd><span>flip gravity</span></div>
+      <div><kbd>L / R click</kbd><span>break / place</span></div>
+      <div><kbd>R</kbd><span>restart</span></div>
+    </div>
+    <button id="play-button" type="button">Enter the isles <span aria-hidden="true">→</span></button>
+    <p class="fineprint">Each crystal grants one flip. Collect all six to win. The drop below has no floor.</p>
+  </div>
+</div>
+
+<div id="pause-screen" class="overlay pause-overlay hidden">
+  <div class="pause-card">
+    <p class="eyebrow">Gravity waits</p>
+    <h2>Paused</h2>
+    <p>Click anywhere to keep building.</p>
+    <button id="resume-button" type="button">Resume</button>
+  </div>
+</div>
+
+<div id="end-screen" class="overlay end-overlay hidden">
+  <div class="end-card">
+    <p class="eyebrow" id="end-subtitle">The sky has a verdict</p>
+    <h2 id="end-title">Lost to the Sky</h2>
+    <div id="end-stats" class="end-stats"></div>
+    <button id="again-button" type="button">Flip again <kbd>R</kbd></button>
+  </div>
+</div>
+
+<script type="importmap">
+  { "imports": { "three": "./vendor/three.module.min.js" } }
+</script>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
