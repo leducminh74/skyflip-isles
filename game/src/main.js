@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import {
-  SKY, PHYS, RULES, BLOCKS, HOTBAR, SWATCH, SPAWN, FLIP_LIGHT, LOOK,
+  SKY, PHYS, RULES, BLOCKS, HOTBAR, SWATCH, FLIP_LIGHT, DEFAULTS,
 } from './config.js';
 import { buildAtlas } from './textures.js';
 import { World } from './world.js';
@@ -14,12 +14,12 @@ import { Player } from './player.js';
 import { Input } from './input.js';
 import { Hud } from './hud.js';
 import { Sound } from './audio.js';
+import { Settings } from './settings.js';
 import { applyShot } from './shots.js';
 
 // The crosshair never moves: targeting always samples the exact centre of the
 // screen in normalised device coordinates, whatever the mouse is doing.
 const SCREEN_CENTRE = new THREE.Vector2(0, 0);
-const SENSITIVITY_KEY = 'skyflip.sensitivity';
 
 const params = new URLSearchParams(window.location.search);
 const shotName = params.get('shot');
@@ -68,7 +68,9 @@ class Game {
     this.blocksMined = 0;
     this.timerAccumulator = 0;
     this.fovKick = 0;
+    this.baseFov = DEFAULTS.fov;
     this.fillMix = 0;
+    this.settingsOrigin = 'title';
 
     this.buildSky();
     this.buildLights();
@@ -352,10 +354,28 @@ class Game {
   // ---------- UI wiring ----------
 
   bindUi() {
-    this.bindSensitivity();
+    // The panel is the only place settings are shown, and it owns the values,
+    // so input, sound and camera all read from the same source.
+    this.settings = new Settings((values) => this.applySettings(values));
     document.getElementById('play-button').addEventListener('click', () => this.begin());
     document.getElementById('resume-button').addEventListener('click', () => this.resume());
-    document.getElementById('pause-screen').addEventListener('click', () => this.resume());
+    const pause = document.getElementById('pause-screen');
+    pause.addEventListener('click', () => this.resume());
+    // Opening the panel from the pause veil must not resume the game.
+    document.getElementById('pause-settings-button').addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.openSettings('pause');
+    });
+    document.getElementById('settings-button').addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.openSettings('title');
+    });
+    const panel = document.getElementById('settings-screen');
+    panel.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (event.target === panel) this.closeSettings();
+    });
+    document.getElementById('settings-close').addEventListener('click', () => this.closeSettings());
     document.getElementById('again-button').addEventListener('click', () => this.restart());
     this.hud.hotbar.addEventListener('click', (event) => {
       const slot = event.target.closest('.slot');
@@ -365,54 +385,28 @@ class Game {
     });
   }
 
-  /**
-   * One sensitivity, two sliders (title and pause), remembered between visits.
-   * The displayed percentage is relative to the default, so 100% is a full turn
-   * after about 2,800 px of mouse travel.
-   */
-  bindSensitivity() {
-    const sliders = [
-      document.getElementById('title-sensitivity'),
-      document.getElementById('pause-sensitivity'),
-    ].filter(Boolean);
-    const outputs = [
-      document.getElementById('title-sensitivity-value'),
-      document.getElementById('pause-sensitivity-value'),
-    ].filter(Boolean);
+  applySettings({ sensitivity, invertY, volume, muted, fov }) {
+    this.input.setSensitivity(sensitivity);
+    this.input.setInvertY(invertY);
+    this.sound.setVolume(volume, muted);
+    this.baseFov = fov;
+  }
 
-    let stored = NaN;
-    try {
-      stored = Number(localStorage.getItem(SENSITIVITY_KEY));
-    } catch {
-      // Storage can be unavailable (private mode, file://); the default stands.
+  openSettings(origin) {
+    this.settingsOrigin = origin;
+    this.settings.show(true);
+    this.hud.showTitle(false);
+    this.hud.showPause(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  closeSettings() {
+    this.settings.show(false);
+    if (this.settingsOrigin === 'pause' && this.paused) {
+      this.hud.showPause(true);
+    } else {
+      this.hud.showTitle(this.state === 'title');
     }
-    const initial = Number.isFinite(stored) && stored > 0 ? stored : LOOK.sensitivity;
-
-    const apply = (value) => {
-      this.input.setSensitivity(value);
-      const current = this.input.sensitivity;
-      const percent = `${Math.round((current / LOOK.sensitivity) * 100)}%`;
-      sliders.forEach((slider) => {
-        slider.min = String(LOOK.min);
-        slider.max = String(LOOK.max);
-        slider.step = String(LOOK.step);
-        slider.value = String(current);
-      });
-      outputs.forEach((output) => { output.textContent = percent; });
-      try {
-        localStorage.setItem(SENSITIVITY_KEY, String(current));
-      } catch {
-        // Not persisting is harmless.
-      }
-    };
-
-    apply(initial);
-    sliders.forEach((slider) => {
-      slider.addEventListener('input', () => apply(slider.value));
-      // The pause veil resumes on click; dragging its slider must not dismiss it.
-      slider.addEventListener('click', (event) => event.stopPropagation());
-      slider.addEventListener('pointerdown', (event) => event.stopPropagation());
-    });
   }
 
   bindInput() {
@@ -518,20 +512,24 @@ class Game {
   }
 
   /**
-   * Voxel under the crosshair. Pointer lock parks the system cursor, so the
-   * mouse's screen position is stale and must never be used: the ray is cast
-   * from NDC (0, 0), the exact centre of the viewport, along the camera's
-   * forward axis. The camera is synced to the player first by updateCamera(),
-   * so a click on the same frame aims where the player is looking.
+   * Voxel under the crosshair, computed once and remembered as this.target.
+   * Pointer lock parks the system cursor, so the mouse's screen position is
+   * stale and must never be used: the ray is cast from NDC (0, 0), the exact
+   * centre of the viewport, along the camera's forward axis. The camera is
+   * synced to the player first by updateCamera().
+   *
+   * The highlight, breaking and placing all read this one result, so they can
+   * never disagree about which block the crosshair is on.
    */
   aim() {
     this.camera.updateMatrixWorld();
     this.raycaster.setFromCamera(SCREEN_CENTRE, this.camera);
-    return this.world.raycast(
+    this.target = this.world.raycast(
       this.raycaster.ray.origin,
       this.raycaster.ray.direction,
       PHYS.reach,
     );
+    return this.target;
   }
 
   handleActions() {
@@ -553,7 +551,7 @@ class Game {
   }
 
   breakBlock() {
-    const hit = this.aim();
+    const hit = this.target;
     if (!hit) return;
     const broken = this.world.get(hit.x, hit.y, hit.z);
     this.world.set(hit.x, hit.y, hit.z, 0);
@@ -566,7 +564,7 @@ class Game {
   }
 
   placeBlock() {
-    const hit = this.aim();
+    const hit = this.target;
     if (!hit) return;
     const x = hit.x + hit.normal.x;
     const y = hit.y + hit.normal.y;
@@ -703,9 +701,10 @@ class Game {
 
     this.player.update(dt, this.input);
 
-    // The camera must be placed before any ray is cast, so mining, building and
-    // the highlight all agree with what the crosshair is pointing at.
+    // The camera must be placed before the ray is cast. One raycast per frame
+    // produces the single target that mining, building and the highlight share.
     this.updateCamera(dt);
+    this.aim();
 
     this.handleActions();
     this.updateHighlight();
@@ -746,7 +745,7 @@ class Game {
     this.camera.position.y += bob * this.player.upSign;
     this.camera.rotation.set(this.player.pitch, this.player.yaw, this.player.roll);
 
-    const targetFov = 72 + this.fovKick;
+    const targetFov = this.baseFov + this.fovKick;
     this.fovKick = Math.max(0, this.fovKick - dt * 30);
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 8);
     this.camera.updateProjectionMatrix();
@@ -754,8 +753,7 @@ class Game {
   }
 
   updateHighlight() {
-    const hit = this.aim();
-    this.target = hit;
+    const hit = this.target;
     if (hit) {
       this.highlight.visible = true;
       this.highlight.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);

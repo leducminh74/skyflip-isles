@@ -6,6 +6,16 @@ export class Sound {
     this.ctx = null;
     this.master = null;
     this.noise = null;
+    this.maxGain = 0.22;
+    this.volume = 0.8;
+    this.muted = false;
+  }
+
+  /** Scales every synthesised sound; called by the Settings panel. */
+  setVolume(volume, muted = this.muted) {
+    this.volume = Math.min(1, Math.max(0, Number(volume) || 0));
+    this.muted = Boolean(muted);
+    if (this.master) this.master.gain.value = this.muted ? 0 : this.maxGain * this.volume;
   }
 
   unlock() {
@@ -17,7 +27,7 @@ export class Sound {
     if (!Ctx) return;
     this.ctx = new Ctx();
     this.master = this.ctx.createGain();
-    this.master.gain.value = 0.22;
+    this.master.gain.value = this.muted ? 0 : this.maxGain * this.volume;
     this.master.connect(this.ctx.destination);
 
     const length = this.ctx.sampleRate * 1.2;

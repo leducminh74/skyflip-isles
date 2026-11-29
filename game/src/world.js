@@ -11,6 +11,48 @@ import {
   SPAWN,
 } from './config.js';
 
+// Rays that graze a voxel plane are nudged by this much (in blocks) so the hit
+// resolves to the cell the crosshair is over instead of flickering between two.
+const BOUNDARY_EPS = 1e-5;
+
+// Plane crossings closer together than this (relative to the travel distance)
+// count as simultaneous. A ray through a voxel corner then steps every crossed
+// axis at once instead of reporting a cell it only touches at a single point.
+const TIE_EPS = 1e-9;
+
+const AXES = ['x', 'y', 'z'];
+
+/**
+ * The face a ray entered a voxel through, given which axes it just crossed.
+ * Every crossed axis is a valid answer (the entry point lies on all of their
+ * planes); prefer the one whose neighbouring cell is empty, since that is the
+ * cell a new block would occupy, and break ties by how directly the ray travels
+ * along that axis so the normal matches the aim.
+ */
+function enteredFace(world, x, y, z, mask, steps, weights) {
+  let chosen = null;
+  let chosenWeight = -1;
+  let fallback = null;
+  let fallbackWeight = -1;
+  for (let axis = 0; axis < 3; axis += 1) {
+    if (!(mask & (1 << axis))) continue;
+    const normal = [0, 0, 0];
+    normal[axis] = -steps[axis];
+    const weight = weights[axis];
+    if (weight > fallbackWeight) {
+      fallbackWeight = weight;
+      fallback = normal;
+    }
+    if (world.isSolid(x + normal[0], y + normal[1], z + normal[2])) continue;
+    if (weight > chosenWeight) {
+      chosenWeight = weight;
+      chosen = normal;
+    }
+  }
+  const pick = chosen ?? fallback;
+  return { x: pick[0], y: pick[1], z: pick[2] };
+}
+
 export function makeRng(seed) {
   let a = seed >>> 0;
   return function random() {
@@ -82,51 +124,97 @@ export class World {
     return null;
   }
 
-  /** Amanatides & Woo voxel traversal; returns the first solid cell and face normal. */
+  /**
+   * Amanatides & Woo voxel traversal; returns the first solid cell, the face the
+   * ray entered through, and how far along the ray that face is.
+   *
+   * Every distance here is in world units: the first boundary is divided by the
+   * direction component, and each later crossing adds the reciprocal magnitude.
+   * (Mixing "fraction of a cell" with "world distance" used to put the first
+   * crossing on the wrong axis, which is what made steep, edge and upside-down
+   * aims select a neighbouring block.)
+   *
+   * Crossings that happen at the same instant step every tied axis together, so
+   * a ray that threads an exact voxel corner doesn't report a cell it only
+   * brushes at one point. The returned normal is chosen once a solid cell is
+   * found, and is always one of the faces the ray actually crossed.
+   */
   raycast(origin, direction, maxDistance) {
-    let x = Math.floor(origin.x);
-    let y = Math.floor(origin.y);
-    let z = Math.floor(origin.z);
+    const length = Math.hypot(direction.x, direction.y, direction.z);
+    if (!length) return null;
+    const dx = direction.x / length;
+    const dy = direction.y / length;
+    const dz = direction.z / length;
 
-    const stepX = direction.x > 0 ? 1 : direction.x < 0 ? -1 : 0;
-    const stepY = direction.y > 0 ? 1 : direction.y < 0 ? -1 : 0;
-    const stepZ = direction.z > 0 ? 1 : direction.z < 0 ? -1 : 0;
+    // Start a hair along the ray: an eye sitting exactly on a voxel boundary
+    // then resolves to the cell it is looking into, not the one behind it.
+    const ox = origin.x + dx * BOUNDARY_EPS;
+    const oy = origin.y + dy * BOUNDARY_EPS;
+    const oz = origin.z + dz * BOUNDARY_EPS;
 
-    const invX = stepX === 0 ? Infinity : Math.abs(1 / direction.x);
-    const invY = stepY === 0 ? Infinity : Math.abs(1 / direction.y);
-    const invZ = stepZ === 0 ? Infinity : Math.abs(1 / direction.z);
+    let x = Math.floor(ox);
+    let y = Math.floor(oy);
+    let z = Math.floor(oz);
 
-    const boundary = (cell, step, origin1d) => {
+    const steps = [
+      dx > 0 ? 1 : dx < 0 ? -1 : 0,
+      dy > 0 ? 1 : dy < 0 ? -1 : 0,
+      dz > 0 ? 1 : dz < 0 ? -1 : 0,
+    ];
+    const weights = [Math.abs(dx), Math.abs(dy), Math.abs(dz)];
+
+    // Ray parameter of the plane where the ray leaves the cell along one axis.
+    const boundary = (cell, step, start, component) => {
       if (step === 0) return Infinity;
       const next = step > 0 ? cell + 1 : cell;
-      return Math.abs(next - origin1d);
+      return Math.max(0, (next - start) / component);
     };
 
-    let tMaxX = boundary(x, stepX, origin.x);
-    let tMaxY = boundary(y, stepY, origin.y);
-    let tMaxZ = boundary(z, stepZ, origin.z);
-    let normal = { x: 0, y: 0, z: 0 };
-    let travelled = 0;
+    const tMax = [
+      boundary(x, steps[0], ox, dx),
+      boundary(y, steps[1], oy, dy),
+      boundary(z, steps[2], oz, dz),
+    ];
+    const components = [dx, dy, dz];
+    const inv = steps.map((step, axis) => (step === 0 ? Infinity : Math.abs(1 / components[axis])));
+
+    let crossedMask = 0;
+    let distance = 0;
 
     for (let i = 0; i < 512; i += 1) {
-      if (this.isSolid(x, y, z)) return { x, y, z, normal };
-      if (tMaxX < tMaxY && tMaxX < tMaxZ) {
-        travelled = tMaxX;
-        x += stepX;
-        tMaxX += invX;
-        normal = { x: -stepX, y: 0, z: 0 };
-      } else if (tMaxY < tMaxZ) {
-        travelled = tMaxY;
-        y += stepY;
-        tMaxY += invY;
-        normal = { x: 0, y: -stepY, z: 0 };
-      } else {
-        travelled = tMaxZ;
-        z += stepZ;
-        tMaxZ += invZ;
-        normal = { x: 0, y: 0, z: -stepZ };
+      if (this.isSolid(x, y, z)) {
+        if (crossedMask === 0) {
+          // The eye is inside this block: report the face it is pressed against.
+          let axis = 0;
+          if (weights[1] > weights[axis]) axis = 1;
+          if (weights[2] > weights[axis]) axis = 2;
+          const normal = { x: 0, y: 0, z: 0 };
+          normal[AXES[axis]] = -steps[axis];
+          return { x, y, z, normal, distance: 0 };
+        }
+        return {
+          x,
+          y,
+          z,
+          normal: enteredFace(this, x, y, z, crossedMask, steps, weights),
+          distance: Math.max(0, distance - BOUNDARY_EPS),
+        };
       }
-      if (travelled > maxDistance) return null;
+      if (distance > maxDistance) return null;
+
+      const next = Math.min(tMax[0], tMax[1], tMax[2]);
+      const limit = next + TIE_EPS * Math.max(1, Math.abs(next));
+      crossedMask = 0;
+      for (let axis = 0; axis < 3; axis += 1) {
+        if (tMax[axis] > limit) continue;
+        crossedMask |= 1 << axis;
+        if (axis === 0) x += steps[0];
+        else if (axis === 1) y += steps[1];
+        else z += steps[2];
+        tMax[axis] += inv[axis];
+      }
+      distance = next;
+      if (distance > maxDistance) return null;
     }
     return null;
   }

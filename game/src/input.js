@@ -15,6 +15,7 @@ export class Input {
     this.onLockChange = null;
     this.onKey = null;
     this.sensitivity = LOOK.sensitivity;
+    this.invertY = false;
 
     window.addEventListener('keydown', (event) => this.handleKey(event, true));
     window.addEventListener('keyup', (event) => this.handleKey(event, false));
@@ -40,7 +41,7 @@ export class Input {
     document.addEventListener('mousemove', (event) => {
       if (!this.locked) return;
       this.lookX += event.movementX * this.sensitivity;
-      this.lookY += event.movementY * this.sensitivity;
+      this.lookY += event.movementY * this.sensitivity * (this.invertY ? -1 : 1);
     });
 
     document.addEventListener('pointerlockchange', () => {
@@ -68,6 +69,10 @@ export class Input {
     const next = Number(value);
     if (!Number.isFinite(next)) return;
     this.sensitivity = Math.min(LOOK.max, Math.max(LOOK.min, next));
+  }
+
+  setInvertY(invert) {
+    this.invertY = Boolean(invert);
   }
 
   requestLock() {

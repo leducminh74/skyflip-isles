@@ -25,6 +25,19 @@ export const LOOK = {
   step: 0.0001,
 };
 
+// Player-facing settings. These are persisted in localStorage and applied by
+// the Settings panel; the values here are what a first visit starts with.
+export const DEFAULTS = {
+  sensitivity: LOOK.sensitivity,
+  invertY: false,
+  volume: 0.8,
+  muted: false,
+  fov: 72,
+};
+
+export const FOV = { min: 60, max: 100, step: 1 };
+export const VOLUME = { min: 0, max: 100, step: 1 };
+
 export const PHYS = {
   gravity: 25,
   jump: 8.7,

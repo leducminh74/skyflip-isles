@@ -61,12 +61,11 @@
       <div><kbd>F</kbd><span>flip gravity</span></div>
       <div><kbd>L / R click</kbd><span>break / place</span></div>
       <div><kbd>R</kbd><span>restart</span></div>
+      <div><kbd>1–6 / scroll</kbd><span>choose block</span></div>
     </div>
-    <button id="play-button" type="button">Enter the isles <span aria-hidden="true">→</span></button>
-    <div class="sensitivity-row">
-      <label for="title-sensitivity">Mouse sensitivity</label>
-      <input id="title-sensitivity" class="sensitivity" type="range" min="0.0004" max="0.0036" step="0.0001" value="0.0012">
-      <output id="title-sensitivity-value" for="title-sensitivity">100%</output>
+    <div class="button-row">
+      <button id="play-button" type="button">Enter the isles <span aria-hidden="true">→</span></button>
+      <button id="settings-button" class="ghost-button" type="button">Settings</button>
     </div>
     <p class="fineprint">Each crystal grants one flip. Collect all six to win. The drop below has no floor.</p>
   </div>
@@ -77,12 +76,59 @@
     <p class="eyebrow">Gravity waits</p>
     <h2>Paused</h2>
     <p>Click anywhere to keep building.</p>
-    <div class="sensitivity-row">
-      <label for="pause-sensitivity">Mouse sensitivity</label>
-      <input id="pause-sensitivity" class="sensitivity" type="range" min="0.0004" max="0.0036" step="0.0001" value="0.0012">
-      <output id="pause-sensitivity-value" for="pause-sensitivity">100%</output>
+    <div class="button-row">
+      <button id="resume-button" type="button">Resume</button>
+      <button id="pause-settings-button" class="ghost-button" type="button">Settings</button>
     </div>
-    <button id="resume-button" type="button">Resume</button>
+  </div>
+</div>
+
+<div id="settings-screen" class="overlay settings-overlay hidden">
+  <div class="settings-card">
+    <p class="eyebrow"><span class="pip"></span> Tune the flight</p>
+    <h2>Settings</h2>
+
+    <div class="setting">
+      <label for="set-sensitivity">Mouse sensitivity</label>
+      <input id="set-sensitivity" class="setting-range" type="range" min="0.0004" max="0.0036" step="0.0001" value="0.0012">
+      <output id="set-sensitivity-value" for="set-sensitivity">100%</output>
+    </div>
+
+    <div class="setting">
+      <label for="set-invert">Invert mouse Y</label>
+      <button id="set-invert" class="toggle" type="button" role="switch" aria-checked="false">
+        <span class="toggle-track"><span class="toggle-knob"></span></span>
+        <span class="toggle-state">Off</span>
+      </button>
+    </div>
+
+    <div class="setting">
+      <label for="set-volume">Volume</label>
+      <input id="set-volume" class="setting-range" type="range" min="0" max="100" step="1" value="80">
+      <output id="set-volume-value" for="set-volume">80%</output>
+      <button id="set-mute" class="toggle toggle-compact" type="button" aria-pressed="false">Mute</button>
+    </div>
+
+    <div class="setting">
+      <label for="set-fov">Field of view</label>
+      <input id="set-fov" class="setting-range" type="range" min="60" max="100" step="1" value="72">
+      <output id="set-fov-value" for="set-fov">72°</output>
+    </div>
+
+    <div class="settings-controls">
+      <p class="label">Controls</p>
+      <div class="control-grid">
+        <div><kbd>W A S D</kbd><span>move</span></div>
+        <div><kbd>Mouse</kbd><span>look</span></div>
+        <div><kbd>Space</kbd><span>jump</span></div>
+        <div><kbd>F</kbd><span>flip gravity</span></div>
+        <div><kbd>L / R click</kbd><span>break / place</span></div>
+        <div><kbd>R</kbd><span>restart</span></div>
+        <div><kbd>1–6 / scroll</kbd><span>choose block</span></div>
+      </div>
+    </div>
+
+    <button id="settings-close" type="button" class="ghost-button">Back</button>
   </div>
 </div>
 
