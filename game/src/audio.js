@@ -85,6 +85,13 @@ export class Sound {
     this.tone({ freq: 1100, to: 1560, type: 'sine', duration: 0.18, gain: 0.28, delay: 0.1 });
   }
 
+  chime() {
+    [1046.5, 1318.5, 1568].forEach((freq, i) => {
+      this.tone({ freq, to: freq * 1.005, type: 'sine', duration: 0.42, gain: 0.2, delay: i * 0.055 });
+    });
+    this.burst({ freq: 3400, duration: 0.16, gain: 0.06, q: 2 });
+  }
+
   flip() {
     this.tone({ freq: 90, to: 520, type: 'sawtooth', duration: 0.4, gain: 0.22 });
     this.burst({ freq: 260, duration: 0.45, gain: 0.22, q: 0.7 });

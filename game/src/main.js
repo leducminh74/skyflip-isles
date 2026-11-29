@@ -352,6 +352,33 @@ class Game {
     );
     this.sparkPoints.frustumCulled = false;
     this.scene.add(this.sparkPoints);
+
+    // Small instanced cubes for block debris and crystal sparkles. One draw
+    // call, capped at 120, so bursts never threaten the frame rate.
+    this.cubeParticles = [];
+    this.cubeCapacity = 120;
+    this.cubeMesh = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.16, 0.16, 0.16),
+      new THREE.MeshBasicMaterial({ transparent: true }),
+      this.cubeCapacity,
+    );
+    this.cubeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.cubeMesh.frustumCulled = false;
+    this.cubeMesh.castShadow = false;
+    const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+    const white = new THREE.Color(0xffffff);
+    for (let i = 0; i < this.cubeCapacity; i += 1) {
+      this.cubeMesh.setMatrixAt(i, hidden);
+      this.cubeMesh.setColorAt(i, white);
+    }
+    this.cubeMesh.instanceMatrix.needsUpdate = true;
+    this.cubeMesh.instanceColor.needsUpdate = true;
+    this.scene.add(this.cubeMesh);
+    this.cubeMatrix = new THREE.Matrix4();
+    this.cubeQuat = new THREE.Quaternion();
+    this.cubeEuler = new THREE.Euler();
+    this.cubePos = new THREE.Vector3();
+    this.cubeScale = new THREE.Vector3();
   }
 
   // ---------- UI wiring ----------
@@ -481,6 +508,8 @@ class Game {
     this.world = new World(seed);
     this.rebuildMesh();
     this.createCrystals();
+    this.sparks.length = 0;
+    this.cubeParticles.length = 0;
     this.player.world = this.world;
     this.player.reset(this.world.spawn);
     this.hud.showTitle(false);
@@ -590,7 +619,7 @@ class Game {
     this.blocksMined += 1;
     this.score = this.computeScore();
     this.hud.setScore(this.score);
-    this.spawnSparks(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, SWATCH[broken] ?? '#ffffff', 8);
+    this.spawnCubeDebris(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, SWATCH[broken] ?? '#ffffff', 12);
   }
 
   placeBlock() {
@@ -623,6 +652,71 @@ class Game {
         colour: tint,
       });
     }
+  }
+
+  /**
+   * Throws small coloured cubes out of a broken block, or a floatier sparkle
+   * when `sparkle` is set. They fade by shrinking, so no per-particle material
+   * is needed and the whole burst stays one instanced draw.
+   */
+  spawnCubeDebris(x, y, z, colour, count, { sparkle = false } = {}) {
+    const tint = new THREE.Color(colour);
+    for (let i = 0; i < count; i += 1) {
+      if (this.cubeParticles.length >= this.cubeCapacity) this.cubeParticles.shift();
+      const angle = Math.random() * Math.PI * 2;
+      const speed = sparkle ? 1.4 + Math.random() * 2.2 : 1.1 + Math.random() * 2.6;
+      this.cubeParticles.push({
+        x: x + (Math.random() - 0.5) * 0.5,
+        y: y + (Math.random() - 0.5) * 0.5,
+        z: z + (Math.random() - 0.5) * 0.5,
+        vx: Math.cos(angle) * speed,
+        vy: this.player.upSign * (sparkle ? 0.6 + Math.random() * 2.2 : 1.2 + Math.random() * 2.4),
+        vz: Math.sin(angle) * speed,
+        rx: Math.random() * Math.PI,
+        ry: Math.random() * Math.PI,
+        rz: Math.random() * Math.PI,
+        sx: (Math.random() - 0.5) * 9,
+        sy: (Math.random() - 0.5) * 9,
+        sz: (Math.random() - 0.5) * 9,
+        life: sparkle ? 0.35 + Math.random() * 0.25 : 0.45 + Math.random() * 0.35,
+        max: sparkle ? 0.6 : 0.8,
+        size: sparkle ? 0.55 + Math.random() * 0.5 : 0.75 + Math.random() * 0.7,
+        colour: tint,
+      });
+    }
+  }
+
+  updateCubeParticles(dt) {
+    this.cubeParticles = this.cubeParticles.filter((particle) => {
+      particle.life -= dt;
+      if (particle.life <= 0) return false;
+      particle.vy += this.player.gravityDir * 18 * dt;
+      particle.x += particle.vx * dt;
+      particle.y += particle.vy * dt;
+      particle.z += particle.vz * dt;
+      particle.rx += particle.sx * dt;
+      particle.ry += particle.sy * dt;
+      particle.rz += particle.sz * dt;
+      return true;
+    });
+
+    this.cubeParticles.forEach((particle, i) => {
+      const fade = Math.max(0, particle.life / particle.max);
+      const scale = particle.size * fade;
+      this.cubePos.set(particle.x, particle.y, particle.z);
+      this.cubeEuler.set(particle.rx, particle.ry, particle.rz);
+      this.cubeQuat.setFromEuler(this.cubeEuler);
+      this.cubeScale.set(scale, scale, scale);
+      this.cubeMatrix.compose(this.cubePos, this.cubeQuat, this.cubeScale);
+      this.cubeMesh.setMatrixAt(i, this.cubeMatrix);
+      this.cubeMesh.setColorAt(i, particle.colour);
+    });
+    for (let i = this.cubeParticles.length; i < this.cubeCapacity; i += 1) {
+      this.cubeMatrix.makeScale(0, 0, 0);
+      this.cubeMesh.setMatrixAt(i, this.cubeMatrix);
+    }
+    this.cubeMesh.instanceMatrix.needsUpdate = true;
+    if (this.cubeMesh.instanceColor) this.cubeMesh.instanceColor.needsUpdate = true;
   }
 
   updateSparks(dt) {
@@ -660,8 +754,10 @@ class Game {
     this.hud.setCrystals(this.collected);
     this.hud.setFlips(this.player.charges);
     this.hud.setScore(this.score);
-    this.spawnSparks(crystal.x, crystal.y, crystal.z, 0x8ef6ff, 18);
-    this.sound.pickup();
+    this.spawnSparks(crystal.x, crystal.y, crystal.z, 0x8ef6ff, 16);
+    this.spawnCubeDebris(crystal.x, crystal.y, crystal.z, 0xdffbff, 10, { sparkle: true });
+    this.sound.chime();
+    this.hud.pulseCrystals();
     if (this.collected >= RULES.crystalsNeeded) this.win();
   }
 
@@ -883,6 +979,7 @@ class Game {
     }
 
     this.updateSparks(dt);
+    this.updateCubeParticles(dt);
   }
 
   resize() {

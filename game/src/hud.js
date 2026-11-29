@@ -71,6 +71,13 @@ export class Hud {
     document.body.classList.toggle('flipped', flipped);
   }
 
+  pulseCrystals() {
+    const crest = this.crystals.closest('.crest') ?? this.crystals.parentElement;
+    crest.classList.remove('pulse');
+    void crest.offsetWidth;
+    crest.classList.add('pulse');
+  }
+
   setSelected(id) {
     this.slots.forEach((slot) => {
       slot.classList.toggle('selected', Number(slot.dataset.block) === id);
