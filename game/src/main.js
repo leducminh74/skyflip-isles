@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import {
-  SKY, PHYS, RULES, BLOCKS, HOTBAR, SWATCH, SPAWN, FLIP_LIGHT,
+  SKY, PHYS, RULES, BLOCKS, HOTBAR, SWATCH, SPAWN, FLIP_LIGHT, LOOK,
 } from './config.js';
 import { buildAtlas } from './textures.js';
 import { World } from './world.js';
@@ -15,6 +15,11 @@ import { Input } from './input.js';
 import { Hud } from './hud.js';
 import { Sound } from './audio.js';
 import { applyShot } from './shots.js';
+
+// The crosshair never moves: targeting always samples the exact centre of the
+// screen in normalised device coordinates, whatever the mouse is doing.
+const SCREEN_CENTRE = new THREE.Vector2(0, 0);
+const SENSITIVITY_KEY = 'skyflip.sensitivity';
 
 const params = new URLSearchParams(window.location.search);
 const shotName = params.get('shot');
@@ -40,13 +45,14 @@ class Game {
 
     this.camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.06, 800);
     this.camera.rotation.order = 'YXZ';
+    this.raycaster = new THREE.Raycaster();
+    this.target = null;
 
     this.hud = new Hud();
     this.hudRoot = document.getElementById('hud');
     this.input = new Input(this.canvas);
     this.sound = new Sound();
     this.eye = new THREE.Vector3();
-    this.lookTarget = new THREE.Vector3();
     this.clock = new THREE.Clock();
     this.elapsed = 0;
     this.state = 'title';
@@ -346,6 +352,7 @@ class Game {
   // ---------- UI wiring ----------
 
   bindUi() {
+    this.bindSensitivity();
     document.getElementById('play-button').addEventListener('click', () => this.begin());
     document.getElementById('resume-button').addEventListener('click', () => this.resume());
     document.getElementById('pause-screen').addEventListener('click', () => this.resume());
@@ -355,6 +362,56 @@ class Game {
       if (!slot) return;
       this.selectBlock(Number(slot.dataset.block));
       this.canvas.focus();
+    });
+  }
+
+  /**
+   * One sensitivity, two sliders (title and pause), remembered between visits.
+   * The displayed percentage is relative to the default, so 100% is a full turn
+   * after about 2,800 px of mouse travel.
+   */
+  bindSensitivity() {
+    const sliders = [
+      document.getElementById('title-sensitivity'),
+      document.getElementById('pause-sensitivity'),
+    ].filter(Boolean);
+    const outputs = [
+      document.getElementById('title-sensitivity-value'),
+      document.getElementById('pause-sensitivity-value'),
+    ].filter(Boolean);
+
+    let stored = NaN;
+    try {
+      stored = Number(localStorage.getItem(SENSITIVITY_KEY));
+    } catch {
+      // Storage can be unavailable (private mode, file://); the default stands.
+    }
+    const initial = Number.isFinite(stored) && stored > 0 ? stored : LOOK.sensitivity;
+
+    const apply = (value) => {
+      this.input.setSensitivity(value);
+      const current = this.input.sensitivity;
+      const percent = `${Math.round((current / LOOK.sensitivity) * 100)}%`;
+      sliders.forEach((slider) => {
+        slider.min = String(LOOK.min);
+        slider.max = String(LOOK.max);
+        slider.step = String(LOOK.step);
+        slider.value = String(current);
+      });
+      outputs.forEach((output) => { output.textContent = percent; });
+      try {
+        localStorage.setItem(SENSITIVITY_KEY, String(current));
+      } catch {
+        // Not persisting is harmless.
+      }
+    };
+
+    apply(initial);
+    sliders.forEach((slider) => {
+      slider.addEventListener('input', () => apply(slider.value));
+      // The pause veil resumes on click; dragging its slider must not dismiss it.
+      slider.addEventListener('click', (event) => event.stopPropagation());
+      slider.addEventListener('pointerdown', (event) => event.stopPropagation());
     });
   }
 
@@ -460,9 +517,21 @@ class Game {
     this.fovKick = 8;
   }
 
+  /**
+   * Voxel under the crosshair. Pointer lock parks the system cursor, so the
+   * mouse's screen position is stale and must never be used: the ray is cast
+   * from NDC (0, 0), the exact centre of the viewport, along the camera's
+   * forward axis. The camera is synced to the player first by updateCamera(),
+   * so a click on the same frame aims where the player is looking.
+   */
   aim() {
-    this.camera.getWorldDirection(this.lookTarget);
-    return this.world.raycast(this.camera.position, this.lookTarget, PHYS.reach);
+    this.camera.updateMatrixWorld();
+    this.raycaster.setFromCamera(SCREEN_CENTRE, this.camera);
+    return this.world.raycast(
+      this.raycaster.ray.origin,
+      this.raycaster.ray.direction,
+      PHYS.reach,
+    );
   }
 
   handleActions() {
@@ -632,8 +701,14 @@ class Game {
     this.player.yaw -= look.x;
     this.player.pitch = THREE.MathUtils.clamp(this.player.pitch - look.y, -1.45, 1.45);
 
-    this.handleActions();
     this.player.update(dt, this.input);
+
+    // The camera must be placed before any ray is cast, so mining, building and
+    // the highlight all agree with what the crosshair is pointing at.
+    this.updateCamera(dt);
+
+    this.handleActions();
+    this.updateHighlight();
 
     // Time
     this.timeLeft -= dt;
@@ -662,8 +737,9 @@ class Game {
       this.lose('fall');
       return;
     }
+  }
 
-    // Camera
+  updateCamera(dt) {
     const eye = this.player.eyePosition(this.eye);
     this.camera.position.copy(eye);
     const bob = this.player.grounded ? Math.sin(this.player.walkPhase * 2.2) * 0.035 : 0;
@@ -674,9 +750,12 @@ class Game {
     this.fovKick = Math.max(0, this.fovKick - dt * 30);
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 8);
     this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
+  }
 
-    // Block highlight
+  updateHighlight() {
     const hit = this.aim();
+    this.target = hit;
     if (hit) {
       this.highlight.visible = true;
       this.highlight.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);

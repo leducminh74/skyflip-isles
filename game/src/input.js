@@ -2,6 +2,8 @@
 // and consumes one-shot actions (mining, building, flipping) from queues so a
 // slow frame never swallows a click.
 
+import { LOOK } from './config.js';
+
 export class Input {
   constructor(canvas) {
     this.canvas = canvas;
@@ -12,7 +14,7 @@ export class Input {
     this.locked = false;
     this.onLockChange = null;
     this.onKey = null;
-    this.sensitivity = 0.0022;
+    this.sensitivity = LOOK.sensitivity;
 
     window.addEventListener('keydown', (event) => this.handleKey(event, true));
     window.addEventListener('keyup', (event) => this.handleKey(event, false));
@@ -60,6 +62,12 @@ export class Input {
 
   down(code) {
     return this.keys.has(code);
+  }
+
+  setSensitivity(value) {
+    const next = Number(value);
+    if (!Number.isFinite(next)) return;
+    this.sensitivity = Math.min(LOOK.max, Math.max(LOOK.min, next));
   }
 
   requestLock() {

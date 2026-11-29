@@ -63,6 +63,11 @@
       <div><kbd>R</kbd><span>restart</span></div>
     </div>
     <button id="play-button" type="button">Enter the isles <span aria-hidden="true">→</span></button>
+    <div class="sensitivity-row">
+      <label for="title-sensitivity">Mouse sensitivity</label>
+      <input id="title-sensitivity" class="sensitivity" type="range" min="0.0004" max="0.0036" step="0.0001" value="0.0012">
+      <output id="title-sensitivity-value" for="title-sensitivity">100%</output>
+    </div>
     <p class="fineprint">Each crystal grants one flip. Collect all six to win. The drop below has no floor.</p>
   </div>
 </div>
@@ -72,6 +77,11 @@
     <p class="eyebrow">Gravity waits</p>
     <h2>Paused</h2>
     <p>Click anywhere to keep building.</p>
+    <div class="sensitivity-row">
+      <label for="pause-sensitivity">Mouse sensitivity</label>
+      <input id="pause-sensitivity" class="sensitivity" type="range" min="0.0004" max="0.0036" step="0.0001" value="0.0012">
+      <output id="pause-sensitivity-value" for="pause-sensitivity">100%</output>
+    </div>
     <button id="resume-button" type="button">Resume</button>
   </div>
 </div>

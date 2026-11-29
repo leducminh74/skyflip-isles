@@ -16,6 +16,15 @@ export const SKY = {
   hemisphereGround: '#241a44',
 };
 
+// Mouse look. `sensitivity` is radians of view rotation per pixel of mouse
+// travel, so a 1000 px sweep turns 0.0012 * 1000 ≈ 1.2 rad (about 69°).
+export const LOOK = {
+  sensitivity: 0.0012,
+  min: 0.0004,
+  max: 0.0036,
+  step: 0.0001,
+};
+
 export const PHYS = {
   gravity: 25,
   jump: 8.7,

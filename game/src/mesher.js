@@ -67,13 +67,35 @@ export function buildVoxelGeometry(world, uvOf) {
   return geometry;
 }
 
-/** A thin wireframe cube marking the face the player is aiming at. */
+/**
+ * A bright wireframe cube marking the exact voxel under the crosshair. It is
+ * drawn twice — a crisp amber outline over a soft additive halo — so the
+ * targeted block stays readable against both pale cloudstone and the dark sky.
+ */
 export function makeHighlight() {
-  const edges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.002, 1.002, 1.002));
-  const line = new THREE.LineSegments(
-    edges,
-    new THREE.LineBasicMaterial({ color: 0xfff1a8, transparent: true, opacity: 0.9 }),
+  const group = new THREE.Group();
+  const geometry = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.004, 1.004, 1.004));
+
+  const halo = new THREE.LineSegments(
+    geometry,
+    new THREE.LineBasicMaterial({
+      color: 0x8ef6ff,
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
   );
-  line.renderOrder = 3;
-  return line;
+  halo.scale.setScalar(1.04);
+  halo.renderOrder = 3;
+  group.add(halo);
+
+  const outline = new THREE.LineSegments(
+    geometry,
+    new THREE.LineBasicMaterial({ color: 0xfff1a8, transparent: true, opacity: 0.95 }),
+  );
+  outline.renderOrder = 4;
+  group.add(outline);
+
+  return group;
 }
