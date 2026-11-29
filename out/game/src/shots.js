@@ -62,7 +62,7 @@ function stats(game, { crystals, timeLeft, charges, gravityDir = -1 }) {
   game.hud.setFlipped(gravityDir > 0);
   game.world.crystals.forEach((crystal, index) => {
     crystal.collected = index < crystals;
-    if (crystal.node) crystal.node.visible = !crystal.collected;
+    if (crystal.node) game.showCrystal(crystal, !crystal.collected);
   });
 }
 
@@ -136,7 +136,7 @@ function stageBuild(game) {
   for (let i = 0; i < 7; i += 1) {
     world.set(baseX + 2 + i, 5, baseZ + 1, i % 3 === 0 ? 6 : 1);
   }
-  game.rebuildMesh();
+  game.rebuildMesh({ immediate: true });
 }
 
 /**

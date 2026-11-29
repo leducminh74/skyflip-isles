@@ -8,6 +8,13 @@ import { PHYS, RULES } from './config.js';
 
 const EPS = 1e-4;
 
+// Scratch vectors for the per-frame update. Reused so a playing frame does not
+// hand the garbage collector a handful of vectors to sweep.
+const FORWARD = new THREE.Vector3();
+const RIGHT = new THREE.Vector3();
+const WISH = new THREE.Vector3();
+const DELTA = new THREE.Vector3();
+
 export class Player {
   constructor(world, spawn) {
     this.world = world;
@@ -61,9 +68,9 @@ export class Player {
   }
 
   update(dt, input) {
-    const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-    const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-    const wish = new THREE.Vector3();
+    const forward = FORWARD.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    const right = RIGHT.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const wish = WISH.set(0, 0, 0);
     if (input.down('KeyW')) wish.add(forward);
     if (input.down('KeyS')) wish.sub(forward);
     if (input.down('KeyD')) wish.add(right);
@@ -100,7 +107,7 @@ export class Player {
   }
 
   move(dt) {
-    const delta = this.velocity.clone().multiplyScalar(dt);
+    const delta = DELTA.copy(this.velocity).multiplyScalar(dt);
     const longest = Math.max(Math.abs(delta.x), Math.abs(delta.y), Math.abs(delta.z));
     const steps = Math.max(1, Math.ceil(longest / 0.2));
     const step = delta.divideScalar(steps);

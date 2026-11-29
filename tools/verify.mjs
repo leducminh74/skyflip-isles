@@ -80,7 +80,7 @@ const probe = `(() => {
   g.player.rollTarget = 0;
   g.player.yaw = 0;
   g.player.charges = 2;
-  g.world.crystals.forEach((c) => { c.collected = false; if (c.node) c.node.visible = true; });
+  g.world.crystals.forEach((c) => { c.collected = false; g.showCrystal(c, true); });
   g.hud.setCrystals(0);
 
   // --- Compass ---
@@ -203,6 +203,34 @@ const probe = `(() => {
   check('crystal pickup bursts sparks', out.pickup.sparks >= 16 && out.pickup.cubes >= 8, out.pickup);
   check('crystal pickup pulses the counter', out.pickup.pulse && out.pickup.counter === String(out.pickup.collected), out.pickup);
   check('crystal pickup has a chime', out.pickup.chime);
+
+  // --- Settings panel ---
+  const fovInput = document.getElementById('set-fov');
+  const sensitivityInput = document.getElementById('set-sensitivity');
+  fovInput.value = '88';
+  fovInput.dispatchEvent(new Event('input', { bubbles: true }));
+  sensitivityInput.value = '0.0020';
+  sensitivityInput.dispatchEvent(new Event('input', { bubbles: true }));
+  document.getElementById('set-mute').click();
+  let stored = null;
+  try { stored = JSON.parse(localStorage.getItem('skyflip.settings') || 'null'); } catch { stored = null; }
+  out.settings = {
+    fov: g.baseFov,
+    sensitivity: +g.input.sensitivity.toFixed(4),
+    muted: g.sound.muted,
+    label: document.getElementById('set-fov-value').textContent,
+    stored,
+  };
+  check('settings apply FOV, sensitivity and mute', out.settings.fov === 88 && Math.abs(out.settings.sensitivity - 0.002) < 1e-9 && out.settings.muted, out.settings);
+  check('settings persist to localStorage', stored !== null && stored.fov === 88 && stored.muted === true, stored);
+  // Put the tuning back for the screenshots and any later probe.
+  fovInput.value = '72';
+  fovInput.dispatchEvent(new Event('input', { bubbles: true }));
+  sensitivityInput.value = '0.0012';
+  sensitivityInput.dispatchEvent(new Event('input', { bubbles: true }));
+  document.getElementById('set-mute').click();
+  out.settingsRestored = { fov: g.baseFov, sensitivity: g.input.sensitivity, muted: g.sound.muted };
+  check('settings can be restored', out.settingsRestored.fov === 72 && Math.abs(out.settingsRestored.sensitivity - 0.0012) < 1e-9 && !out.settingsRestored.muted, out.settingsRestored);
 
   const failed = checks.filter((item) => !item.pass);
   return JSON.stringify({ checks, failed: failed.length, out });

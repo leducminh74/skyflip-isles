@@ -31,6 +31,9 @@ export class Hud {
     this.compass = document.getElementById('compass');
     this.compassNeedle = document.getElementById('compass-needle');
     this.compassDistance = document.getElementById('compass-distance');
+    // Remembered so a frame that does not change the bearing writes no DOM.
+    this.compassAngle = null;
+    this.compassBlocks = null;
     this.crystalTotal.textContent = String(RULES.crystalsNeeded);
     this.slots = [];
 
@@ -89,11 +92,19 @@ export class Hud {
   setCompass(angle, distance) {
     if (angle === null || angle === undefined) {
       this.compass.classList.add('hidden');
+      this.compassAngle = null;
+      this.compassBlocks = null;
       return;
     }
+    const blocks = Math.max(1, Math.round(distance));
+    // The needle and its label are written at most when they actually move;
+    // this runs every frame, and a needless style/layout write is not free.
+    if (angle === this.compassAngle && blocks === this.compassBlocks) return;
+    this.compassAngle = angle;
+    this.compassBlocks = blocks;
     this.compass.classList.remove('hidden');
     this.compassNeedle.style.transform = `rotate(${angle}rad)`;
-    this.compassDistance.textContent = `${Math.max(1, Math.round(distance))} blocks`;
+    this.compassDistance.textContent = `${blocks} blocks`;
   }
 
   hideCompass() {

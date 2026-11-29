@@ -22,35 +22,60 @@ const TIE_EPS = 1e-9;
 
 const AXES = ['x', 'y', 'z'];
 
+// Meshes are built one 16x16 column at a time, so a broken block only rebuilds
+// the slab it sits in. Blocks are indexed per chunk as well as globally.
+export const CHUNK_SIZE = 16;
+
+// Solidity has its own numeric index. Collision, the crosshair ray and the
+// mesher probe thousands of cells a second, and building a `${x},${y},${z}` key
+// for each probe handed the collector a fresh string every time. Packing the
+// cell into one integer keeps those probes allocation-free. Coordinates outside
+// this cube fall back to the sparse string map, so nothing can ever be missed.
+const PACK_BIAS = 512;
+const PACK_MIN = -PACK_BIAS;
+const PACK_MAX = PACK_BIAS - 1;
+
+function packCell(x, y, z) {
+  return ((x + PACK_BIAS) << 20) | ((y + PACK_BIAS) << 10) | (z + PACK_BIAS);
+}
+
+function packable(value) {
+  return value >= PACK_MIN && value <= PACK_MAX;
+}
+
 /**
  * The face a ray entered a voxel through, given which axes it just crossed.
  * Every crossed axis is a valid answer (the entry point lies on all of their
  * planes); prefer the one whose neighbouring cell is empty, since that is the
  * cell a new block would occupy, and break ties by how directly the ray travels
- * along that axis so the normal matches the aim.
+ * along that axis so the normal matches the aim. Writes into `out` so a ray
+ * cast every frame does not allocate.
  */
-function enteredFace(world, x, y, z, mask, steps, weights) {
-  let chosen = null;
+function enteredFace(world, x, y, z, mask, steps, weights, out) {
+  let chosenAxis = -1;
   let chosenWeight = -1;
-  let fallback = null;
+  let fallbackAxis = -1;
   let fallbackWeight = -1;
   for (let axis = 0; axis < 3; axis += 1) {
     if (!(mask & (1 << axis))) continue;
-    const normal = [0, 0, 0];
-    normal[axis] = -steps[axis];
+    const nx = axis === 0 ? -steps[0] : 0;
+    const ny = axis === 1 ? -steps[1] : 0;
+    const nz = axis === 2 ? -steps[2] : 0;
     const weight = weights[axis];
     if (weight > fallbackWeight) {
       fallbackWeight = weight;
-      fallback = normal;
+      fallbackAxis = axis;
     }
-    if (world.isSolid(x + normal[0], y + normal[1], z + normal[2])) continue;
+    if (world.isSolid(x + nx, y + ny, z + nz)) continue;
     if (weight > chosenWeight) {
       chosenWeight = weight;
-      chosen = normal;
+      chosenAxis = axis;
     }
   }
-  const pick = chosen ?? fallback;
-  return { x: pick[0], y: pick[1], z: pick[2] };
+  const pick = chosenAxis === -1 ? fallbackAxis : chosenAxis;
+  out.x = pick === 0 ? -steps[0] : 0;
+  out.y = pick === 1 ? -steps[1] : 0;
+  out.z = pick === 2 ? -steps[2] : 0;
 }
 
 export function makeRng(seed) {
@@ -93,8 +118,20 @@ export class World {
   constructor(seed) {
     this.seed = seed >>> 0;
     this.blocks = new Map();
+    // Packed cell keys for the solid cells, so isSolid() allocates nothing.
+    this.solid = new Set();
+    // chunkKey -> Map(blockKey -> id), so the mesher can walk one chunk only.
+    this.chunks = new Map();
     this.crystals = [];
     this.spawn = { ...SPAWN };
+
+    // Scratch for raycast(): one probe allocates nothing per frame.
+    this.hit = { x: 0, y: 0, z: 0, normal: { x: 0, y: 0, z: 0 }, distance: 0 };
+    this.steps = [0, 0, 0];
+    this.weights = [0, 0, 0];
+    this.tMax = [0, 0, 0];
+    this.inv = [0, 0, 0];
+
     this.generate();
   }
 
@@ -102,16 +139,39 @@ export class World {
     return `${x},${y},${z}`;
   }
 
+  static chunkKey(x, z) {
+    return `${Math.floor(x / CHUNK_SIZE)},${Math.floor(z / CHUNK_SIZE)}`;
+  }
+
   get(x, y, z) {
     return this.blocks.get(World.key(x, y, z)) ?? AIR;
   }
 
   set(x, y, z, id) {
-    if (id === AIR) this.blocks.delete(World.key(x, y, z));
-    else this.blocks.set(World.key(x, y, z), id);
+    const key = World.key(x, y, z);
+    const chunkKey = World.chunkKey(x, z);
+    const packed = packable(x) && packable(y) && packable(z) ? packCell(x, y, z) : null;
+    let chunk = this.chunks.get(chunkKey);
+    if (id === AIR) {
+      this.blocks.delete(key);
+      if (packed !== null) this.solid.delete(packed);
+      if (chunk) {
+        chunk.delete(key);
+        if (chunk.size === 0) this.chunks.delete(chunkKey);
+      }
+    } else {
+      this.blocks.set(key, id);
+      if (packed !== null) this.solid.add(packed);
+      if (!chunk) {
+        chunk = new Map();
+        this.chunks.set(chunkKey, chunk);
+      }
+      chunk.set(key, id);
+    }
   }
 
   isSolid(x, y, z) {
+    if (packable(x) && packable(y) && packable(z)) return this.solid.has(packCell(x, y, z));
     return this.get(x, y, z) !== AIR;
   }
 
@@ -145,6 +205,7 @@ export class World {
     const dx = direction.x / length;
     const dy = direction.y / length;
     const dz = direction.z / length;
+    const hit = this.hit;
 
     // Start a hair along the ray: an eye sitting exactly on a voxel boundary
     // then resolves to the cell it is looking into, not the one behind it.
@@ -156,12 +217,14 @@ export class World {
     let y = Math.floor(oy);
     let z = Math.floor(oz);
 
-    const steps = [
-      dx > 0 ? 1 : dx < 0 ? -1 : 0,
-      dy > 0 ? 1 : dy < 0 ? -1 : 0,
-      dz > 0 ? 1 : dz < 0 ? -1 : 0,
-    ];
-    const weights = [Math.abs(dx), Math.abs(dy), Math.abs(dz)];
+    const steps = this.steps;
+    steps[0] = dx > 0 ? 1 : dx < 0 ? -1 : 0;
+    steps[1] = dy > 0 ? 1 : dy < 0 ? -1 : 0;
+    steps[2] = dz > 0 ? 1 : dz < 0 ? -1 : 0;
+    const weights = this.weights;
+    weights[0] = Math.abs(dx);
+    weights[1] = Math.abs(dy);
+    weights[2] = Math.abs(dz);
 
     // Ray parameter of the plane where the ray leaves the cell along one axis.
     const boundary = (cell, step, start, component) => {
@@ -170,35 +233,38 @@ export class World {
       return Math.max(0, (next - start) / component);
     };
 
-    const tMax = [
-      boundary(x, steps[0], ox, dx),
-      boundary(y, steps[1], oy, dy),
-      boundary(z, steps[2], oz, dz),
-    ];
-    const components = [dx, dy, dz];
-    const inv = steps.map((step, axis) => (step === 0 ? Infinity : Math.abs(1 / components[axis])));
+    const tMax = this.tMax;
+    tMax[0] = boundary(x, steps[0], ox, dx);
+    tMax[1] = boundary(y, steps[1], oy, dy);
+    tMax[2] = boundary(z, steps[2], oz, dz);
+    const inv = this.inv;
+    inv[0] = steps[0] === 0 ? Infinity : Math.abs(1 / dx);
+    inv[1] = steps[1] === 0 ? Infinity : Math.abs(1 / dy);
+    inv[2] = steps[2] === 0 ? Infinity : Math.abs(1 / dz);
 
     let crossedMask = 0;
     let distance = 0;
 
     for (let i = 0; i < 512; i += 1) {
       if (this.isSolid(x, y, z)) {
+        hit.x = x;
+        hit.y = y;
+        hit.z = z;
+        hit.normal.x = 0;
+        hit.normal.y = 0;
+        hit.normal.z = 0;
         if (crossedMask === 0) {
           // The eye is inside this block: report the face it is pressed against.
           let axis = 0;
           if (weights[1] > weights[axis]) axis = 1;
           if (weights[2] > weights[axis]) axis = 2;
-          const normal = { x: 0, y: 0, z: 0 };
-          normal[AXES[axis]] = -steps[axis];
-          return { x, y, z, normal, distance: 0 };
+          hit.normal[AXES[axis]] = -steps[axis];
+          hit.distance = 0;
+          return hit;
         }
-        return {
-          x,
-          y,
-          z,
-          normal: enteredFace(this, x, y, z, crossedMask, steps, weights),
-          distance: Math.max(0, distance - BOUNDARY_EPS),
-        };
+        enteredFace(this, x, y, z, crossedMask, steps, weights, hit.normal);
+        hit.distance = Math.max(0, distance - BOUNDARY_EPS);
+        return hit;
       }
       if (distance > maxDistance) return null;
 
@@ -221,6 +287,8 @@ export class World {
 
   generate() {
     this.blocks.clear();
+    this.solid.clear();
+    this.chunks.clear();
     this.crystals.length = 0;
     const rng = makeRng(this.seed);
     this.rng = rng;
@@ -512,12 +580,15 @@ export class World {
   }
 
   touchingPlayer(player, radius = 1.15) {
-    for (const crystal of this.crystals) {
+    const crystals = this.crystals;
+    const limit = radius * radius;
+    for (let i = 0; i < crystals.length; i += 1) {
+      const crystal = crystals[i];
       if (crystal.collected) continue;
       const dx = crystal.x - player.position.x;
       const dy = crystal.y - player.position.y;
       const dz = crystal.z - player.position.z;
-      if (dx * dx + dy * dy + dz * dz < radius * radius) return crystal;
+      if (dx * dx + dy * dy + dz * dz < limit) return crystal;
     }
     return null;
   }

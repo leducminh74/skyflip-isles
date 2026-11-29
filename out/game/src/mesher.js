@@ -18,7 +18,15 @@ const FACES = [
 
 const CORNER_UV = [[0, 0], [0, 1], [1, 1], [1, 0]];
 
-export function buildVoxelGeometry(world, uvOf) {
+/**
+ * Builds one chunk (a `size` x `size` column of the world, all heights) into its
+ * own geometry. Neighbouring chunks are still probed for solidity, so faces on
+ * a seam are emitted exactly once. Returns null for an empty chunk.
+ */
+export function buildChunkGeometry(world, uvOf, cx, cz) {
+  const blocks = world.chunks.get(`${cx},${cz}`);
+  if (!blocks) return null;
+
   const positions = [];
   const normals = [];
   const colours = [];
@@ -27,7 +35,7 @@ export function buildVoxelGeometry(world, uvOf) {
 
   let vertex = 0;
 
-  world.blocks.forEach((id, key) => {
+  blocks.forEach((id, key) => {
     const def = BLOCKS[id];
     if (!def) return;
     const [x, y, z] = key.split(',').map(Number);
@@ -56,6 +64,8 @@ export function buildVoxelGeometry(world, uvOf) {
       vertex += 4;
     }
   });
+
+  if (vertex === 0) return null;
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));

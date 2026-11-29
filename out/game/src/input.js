@@ -10,7 +10,13 @@ export class Input {
     this.keys = new Set();
     this.lookX = 0;
     this.lookY = 0;
+    // Handed back each frame and refilled in place, so look input allocates
+    // nothing during play.
+    this.look = { x: 0, y: 0 };
     this.actions = [];
+    // Swapped with this.actions by takeActions(), so consuming one frame's
+    // input reuses two arrays instead of allocating a new one every frame.
+    this.actionSpare = [];
     this.locked = false;
     this.onLockChange = null;
     this.onKey = null;
@@ -80,13 +86,18 @@ export class Input {
   }
 
   takeActions() {
-    const list = this.actions;
-    this.actions = [];
-    return list;
+    const filled = this.actions;
+    const spare = this.actionSpare;
+    spare.length = 0;
+    this.actions = spare;
+    this.actionSpare = filled;
+    return filled;
   }
 
   takeLook() {
-    const look = { x: this.lookX, y: this.lookY };
+    const look = this.look;
+    look.x = this.lookX;
+    look.y = this.lookY;
     this.lookX = 0;
     this.lookY = 0;
     return look;

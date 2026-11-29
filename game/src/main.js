@@ -8,8 +8,8 @@ import {
   SKY, PHYS, RULES, BLOCKS, HOTBAR, SWATCH, FLIP_LIGHT, DEFAULTS,
 } from './config.js';
 import { buildAtlas } from './textures.js';
-import { World } from './world.js';
-import { buildVoxelGeometry, makeHighlight } from './mesher.js';
+import { World, CHUNK_SIZE } from './world.js';
+import { buildChunkGeometry, makeHighlight } from './mesher.js';
 import { Player } from './player.js';
 import { Input } from './input.js';
 import { Hud } from './hud.js';
@@ -20,6 +20,11 @@ import { applyShot } from './shots.js';
 // The crosshair never moves: targeting always samples the exact centre of the
 // screen in normalised device coordinates, whatever the mouse is doing.
 const SCREEN_CENTRE = new THREE.Vector2(0, 0);
+
+// How long a single frame may spend rebuilding chunk meshes. A block edit
+// rebuilds at most a handful of chunks; anything left over waits one frame, so
+// no edit can stall the loop.
+const CHUNK_BUDGET_MS = 2.5;
 
 const params = new URLSearchParams(window.location.search);
 const shotName = params.get('shot');
@@ -93,6 +98,8 @@ class Game {
       this.hudRoot.classList.add('hidden');
     }
 
+    // Build every shader and driver pipeline before the first played frame.
+    this.prewarm();
     this.renderer.setAnimationLoop(() => this.frame());
   }
 
@@ -248,12 +255,14 @@ class Game {
 
   buildWorld() {
     this.world = new World(seed);
-    this.voxelMesh = null;
     this.voxelGroup = new THREE.Group();
     this.scene.add(this.voxelGroup);
+    this.chunkMeshes = new Map();
+    this.dirtyChunks = new Set();
     this.crystalGroup = new THREE.Group();
     this.scene.add(this.crystalGroup);
-    this.rebuildMesh();
+    // Every chunk is built while loading, so the first playable frame is ready.
+    this.rebuildMesh({ immediate: true });
     this.createCrystals();
 
     this.player = new Player(this.world, this.world.spawn);
@@ -264,18 +273,99 @@ class Game {
     this.hud.setScore(0);
   }
 
-  rebuildMesh() {
-    const geometry = buildVoxelGeometry(this.world, this.uv);
-    if (!this.voxelMesh) {
-      this.voxelMesh = new THREE.Mesh(geometry, this.voxelMaterial);
-      this.voxelMesh.castShadow = true;
-      this.voxelMesh.receiveShadow = true;
-      this.voxelGroup.add(this.voxelMesh);
-    } else {
-      const old = this.voxelMesh.geometry;
-      this.voxelMesh.geometry = geometry;
-      old.dispose();
+  /**
+   * Draws one throwaway frame with every object forced visible. three compiles a
+   * material the first time it is drawn, and the GPU driver builds the pipeline
+   * on that first draw too — which is why merely compiling was not enough. Left
+   * lazy, whichever crystal or the target highlight first entered the view
+   * stalled a frame for ~270 ms and then jerked forward once.
+   */
+  prewarm() {
+    if (this.state === 'title') this.titleCamera();
+    // Every node, not just renderables: the highlight and collected crystals
+    // sit inside groups that are hidden, which would hide their children too.
+    const touched = [];
+    this.scene.traverse((node) => {
+      touched.push([node, node.visible, node.frustumCulled]);
+      node.visible = true;
+      node.frustumCulled = false;
+    });
+    this.renderer.render(this.scene, this.camera);
+    for (let i = 0; i < touched.length; i += 1) {
+      touched[i][0].visible = touched[i][1];
+      touched[i][0].frustumCulled = touched[i][2];
     }
+  }
+
+  /**
+   * Queues chunk rebuilds. With no arguments every chunk is queued; `immediate`
+   * flushes the whole queue at once, which is only used while loading.
+   */
+  rebuildMesh({ immediate = false } = {}) {
+    this.dirtyChunks.clear();
+    this.world.chunks.forEach((blocks, key) => this.dirtyChunks.add(key));
+    if (immediate) this.flushDirtyChunks(Infinity);
+  }
+
+  /**
+   * Queues the chunk under a changed voxel, plus any neighbour whose seam the
+   * change could expose or hide. Camera movement alone queues nothing.
+   */
+  markChunkDirty(x, z) {
+    this.dirtyChunks.add(World.chunkKey(x, z));
+    const lx = ((x % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
+    const lz = ((z % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
+    const dx = lx === 0 ? -1 : lx === CHUNK_SIZE - 1 ? 1 : 0;
+    const dz = lz === 0 ? -1 : lz === CHUNK_SIZE - 1 ? 1 : 0;
+    if (dx) this.dirtyChunks.add(World.chunkKey(x + dx, z));
+    if (dz) this.dirtyChunks.add(World.chunkKey(x, z + dz));
+    if (dx && dz) this.dirtyChunks.add(World.chunkKey(x + dx, z + dz));
+  }
+
+  /** Rebuilds queued chunks until the frame's budget runs out. */
+  flushDirtyChunks(budget = CHUNK_BUDGET_MS) {
+    if (this.dirtyChunks.size === 0) return;
+    const start = performance.now();
+    for (const key of this.dirtyChunks) {
+      const comma = key.indexOf(',');
+      this.rebuildChunk(Number(key.slice(0, comma)), Number(key.slice(comma + 1)));
+      this.dirtyChunks.delete(key);
+      if (performance.now() - start >= budget) break;
+    }
+  }
+
+  rebuildChunk(cx, cz) {
+    const key = `${cx},${cz}`;
+    const geometry = buildChunkGeometry(this.world, this.uv, cx, cz);
+    const mesh = this.chunkMeshes.get(key);
+    if (!geometry) {
+      if (mesh) {
+        this.voxelGroup.remove(mesh);
+        mesh.geometry.dispose();
+        this.chunkMeshes.delete(key);
+      }
+      return;
+    }
+    if (mesh) {
+      const old = mesh.geometry;
+      mesh.geometry = geometry;
+      old.dispose();
+      return;
+    }
+    const created = new THREE.Mesh(geometry, this.voxelMaterial);
+    created.castShadow = true;
+    created.receiveShadow = true;
+    this.voxelGroup.add(created);
+    this.chunkMeshes.set(key, created);
+  }
+
+  disposeChunkMeshes() {
+    this.chunkMeshes.forEach((mesh) => {
+      this.voxelGroup.remove(mesh);
+      mesh.geometry.dispose();
+    });
+    this.chunkMeshes.clear();
+    this.dirtyChunks.clear();
   }
 
   crystalMaterial() {
@@ -326,7 +416,7 @@ class Game {
       const light = new THREE.PointLight(0x63e6ff, 3.2, 9, 2);
       group.add(light);
 
-      group.userData = { core, shell, halo, phase: Math.random() * Math.PI * 2 };
+      group.userData = { core, shell, halo, light, phase: Math.random() * Math.PI * 2 };
       crystal.node = group;
       this.crystalGroup.add(group);
     });
@@ -340,6 +430,7 @@ class Game {
 
   buildDebris() {
     this.sparks = [];
+    this.sparkRendered = 0;
     const geometry = new THREE.BufferGeometry();
     const positions = new Float32Array(120 * 3);
     const colours = new Float32Array(120 * 3);
@@ -356,6 +447,7 @@ class Game {
     // Small instanced cubes for block debris and crystal sparkles. One draw
     // call, capped at 120, so bursts never threaten the frame rate.
     this.cubeParticles = [];
+    this.cubeRendered = 0;
     this.cubeCapacity = 120;
     this.cubeMesh = new THREE.InstancedMesh(
       new THREE.BoxGeometry(0.16, 0.16, 0.16),
@@ -505,9 +597,11 @@ class Game {
     this.score = 0;
     this.blocksPlaced = 0;
     this.blocksMined = 0;
+    this.disposeChunkMeshes();
     this.world = new World(seed);
-    this.rebuildMesh();
+    this.rebuildMesh({ immediate: true });
     this.createCrystals();
+    this.prewarm();
     this.sparks.length = 0;
     this.cubeParticles.length = 0;
     this.player.world = this.world;
@@ -592,7 +686,9 @@ class Game {
   }
 
   handleActions() {
-    for (const action of this.input.takeActions()) {
+    const actions = this.input.takeActions();
+    for (let i = 0; i < actions.length; i += 1) {
+      const action = actions[i];
       if (action.type === 'select') {
         const block = HOTBAR[action.index];
         if (block) this.selectBlock(block);
@@ -614,7 +710,7 @@ class Game {
     if (!hit) return;
     const broken = this.world.get(hit.x, hit.y, hit.z);
     this.world.set(hit.x, hit.y, hit.z, 0);
-    this.rebuildMesh();
+    this.markChunkDirty(hit.x, hit.z);
     this.sound.mine();
     this.blocksMined += 1;
     this.score = this.computeScore();
@@ -631,7 +727,7 @@ class Game {
     if (this.world.isSolid(x, y, z)) return;
     if (this.player.occupies(x, y, z)) return;
     this.world.set(x, y, z, this.selected);
-    this.rebuildMesh();
+    this.markChunkDirty(x, z);
     this.sound.build();
     this.blocksPlaced += 1;
     this.score = this.computeScore();
@@ -687,9 +783,14 @@ class Game {
   }
 
   updateCubeParticles(dt) {
-    this.cubeParticles = this.cubeParticles.filter((particle) => {
+    // Compact in place: no per-frame array copy, and nothing at all is written
+    // while the pool is empty.
+    const particles = this.cubeParticles;
+    let live = 0;
+    for (let i = 0; i < particles.length; i += 1) {
+      const particle = particles[i];
       particle.life -= dt;
-      if (particle.life <= 0) return false;
+      if (particle.life <= 0) continue;
       particle.vy += this.player.gravityDir * 18 * dt;
       particle.x += particle.vx * dt;
       particle.y += particle.vy * dt;
@@ -697,10 +798,14 @@ class Game {
       particle.rx += particle.sx * dt;
       particle.ry += particle.sy * dt;
       particle.rz += particle.sz * dt;
-      return true;
-    });
+      particles[live] = particle;
+      live += 1;
+    }
+    particles.length = live;
+    if (live === 0 && this.cubeRendered === 0) return;
 
-    this.cubeParticles.forEach((particle, i) => {
+    for (let i = 0; i < live; i += 1) {
+      const particle = particles[i];
       const fade = Math.max(0, particle.life / particle.max);
       const scale = particle.size * fade;
       this.cubePos.set(particle.x, particle.y, particle.z);
@@ -710,44 +815,68 @@ class Game {
       this.cubeMatrix.compose(this.cubePos, this.cubeQuat, this.cubeScale);
       this.cubeMesh.setMatrixAt(i, this.cubeMatrix);
       this.cubeMesh.setColorAt(i, particle.colour);
-    });
-    for (let i = this.cubeParticles.length; i < this.cubeCapacity; i += 1) {
+    }
+    for (let i = live; i < this.cubeRendered; i += 1) {
       this.cubeMatrix.makeScale(0, 0, 0);
       this.cubeMesh.setMatrixAt(i, this.cubeMatrix);
     }
+    this.cubeRendered = live;
     this.cubeMesh.instanceMatrix.needsUpdate = true;
     if (this.cubeMesh.instanceColor) this.cubeMesh.instanceColor.needsUpdate = true;
   }
 
   updateSparks(dt) {
-    const positions = this.sparkGeometry.getAttribute('position');
-    const colours = this.sparkGeometry.getAttribute('color');
-    for (let i = 0; i < 120; i += 1) {
-      positions.setXYZ(i, 0, -999, 0);
-      colours.setXYZ(i, 0, 0, 0);
-    }
-    this.sparks = this.sparks.filter((spark) => {
+    const sparks = this.sparks;
+    let live = 0;
+    for (let i = 0; i < sparks.length; i += 1) {
+      const spark = sparks[i];
       spark.life -= dt;
-      if (spark.life <= 0) return false;
+      if (spark.life <= 0) continue;
       spark.vy -= 12 * dt;
       spark.x += spark.vx * dt;
       spark.y += spark.vy * dt;
       spark.z += spark.vz * dt;
-      return true;
-    });
-    this.sparks.forEach((spark, i) => {
-      if (i >= 120) return;
+      sparks[live] = spark;
+      live += 1;
+    }
+    sparks.length = live;
+    if (live === 0 && this.sparkRendered === 0) return;
+
+    const positions = this.sparkGeometry.getAttribute('position');
+    const colours = this.sparkGeometry.getAttribute('color');
+    for (let i = 0; i < live; i += 1) {
+      const spark = sparks[i];
       positions.setXYZ(i, spark.x, spark.y, spark.z);
       const fade = Math.max(0, spark.life / spark.max);
       colours.setXYZ(i, spark.colour.r * fade, spark.colour.g * fade, spark.colour.b * fade);
-    });
+    }
+    for (let i = live; i < this.sparkRendered; i += 1) {
+      positions.setXYZ(i, 0, -999, 0);
+      colours.setXYZ(i, 0, 0, 0);
+    }
+    this.sparkRendered = live;
     positions.needsUpdate = true;
     colours.needsUpdate = true;
   }
 
+  /**
+   * Shows or hides a crystal's parts. The group itself stays visible and its
+   * PointLight stays in the scene at zero intensity: hiding a light would change
+   * the scene's point-light count, and three then recompiles every lit material
+   * in the world — a measured ~370 ms stall the moment a crystal is picked up.
+   */
+  showCrystal(crystal, visible) {
+    if (!crystal.node) return;
+    const { core, shell, halo, light } = crystal.node.userData;
+    core.visible = visible;
+    shell.visible = visible;
+    halo.visible = visible;
+    light.intensity = visible ? 3.2 : 0;
+  }
+
   collectCrystal(crystal) {
     crystal.collected = true;
-    crystal.node.visible = false;
+    this.showCrystal(crystal, false);
     this.collected += 1;
     this.player.charges += 1;
     this.score = this.computeScore();
@@ -805,6 +934,7 @@ class Game {
       this.update(dt);
     }
 
+    this.flushDirtyChunks();
     this.animateScene(dt);
     this.renderer.render(this.scene, this.camera);
   }
@@ -880,8 +1010,10 @@ class Game {
     const pz = this.player.position.z;
     let nearest = null;
     let best = Infinity;
-    this.world.crystals.forEach((crystal) => {
-      if (crystal.collected) return;
+    const crystals = this.world.crystals;
+    for (let i = 0; i < crystals.length; i += 1) {
+      const crystal = crystals[i];
+      if (crystal.collected) continue;
       const dx = crystal.x - px;
       const dy = crystal.y - py;
       const dz = crystal.z - pz;
@@ -890,7 +1022,7 @@ class Game {
         best = distance;
         nearest = crystal;
       }
-    });
+    }
     if (!nearest) {
       this.hud.setCompass(null);
       return;
@@ -925,8 +1057,13 @@ class Game {
 
     const targetFov = this.baseFov + this.fovKick;
     this.fovKick = Math.max(0, this.fovKick - dt * 30);
-    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 8);
-    this.camera.updateProjectionMatrix();
+    const fov = this.camera.fov + (targetFov - this.camera.fov) * Math.min(1, dt * 8);
+    // The projection matrix only changes while the lens is easing; leaving it
+    // alone once settled saves rebuilding it every single frame.
+    if (Math.abs(fov - this.camera.fov) > 1e-4) {
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    }
     this.camera.updateMatrixWorld();
   }
 
@@ -955,8 +1092,9 @@ class Game {
     this.applyFill(this.fillMix);
 
     // Crystals bob and counter-rotate.
-    this.world.crystals.forEach((crystal) => {
-      if (!crystal.node || crystal.collected) return;
+    for (let i = 0; i < this.world.crystals.length; i += 1) {
+      const crystal = this.world.crystals[i];
+      if (!crystal.node || crystal.collected) continue;
       const { core, shell, halo, phase } = crystal.node.userData;
       crystal.node.position.y = crystal.y + Math.sin(this.elapsed * 1.4 + phase) * 0.11;
       core.rotation.y += dt * 0.9;
@@ -965,7 +1103,7 @@ class Game {
       shell.rotation.z += dt * 0.3;
       const pulse = 1 + Math.sin(this.elapsed * 2.2 + phase) * 0.08;
       halo.scale.set(2.4 * pulse, 2.4 * pulse, 1);
-    });
+    }
 
     // Motes drift upward, wrapping around.
     if (this.motes) {
