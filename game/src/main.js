@@ -726,6 +726,7 @@ class Game {
     // Crystals
     const crystal = this.world.touchingPlayer(this.player);
     if (crystal) this.collectCrystal(crystal);
+    this.updateCompass();
 
     // Falling out of the world
     if (this.player.gravityDir === -1 && this.player.position.y < -52) {
@@ -736,6 +737,48 @@ class Game {
       this.lose('fall');
       return;
     }
+  }
+
+  /**
+   * The compass needle: the nearest uncollected crystal's horizontal bearing,
+   * with the camera's roll folded in so it reads correctly while gravity is
+   * inverted. It hides once the last crystal is claimed.
+   */
+  updateCompass() {
+    if (this.collected >= RULES.crystalsNeeded) {
+      this.hud.setCompass(null);
+      return;
+    }
+    const px = this.player.position.x;
+    const py = this.player.position.y;
+    const pz = this.player.position.z;
+    let nearest = null;
+    let best = Infinity;
+    this.world.crystals.forEach((crystal) => {
+      if (crystal.collected) return;
+      const dx = crystal.x - px;
+      const dy = crystal.y - py;
+      const dz = crystal.z - pz;
+      const distance = Math.hypot(dx, dy, dz);
+      if (distance < best) {
+        best = distance;
+        nearest = crystal;
+      }
+    });
+    if (!nearest) {
+      this.hud.setCompass(null);
+      return;
+    }
+    const dx = nearest.x - px;
+    const dy = nearest.y - py;
+    const dz = nearest.z - pz;
+    const sin = Math.sin(this.player.yaw);
+    const cos = Math.cos(this.player.yaw);
+    const forward = -sin * dx - cos * dz;
+    const right = cos * dx - sin * dz;
+    const rho = this.player.roll;
+    const screenRight = Math.cos(rho) * right + Math.sin(rho) * dy;
+    this.hud.setCompass(Math.atan2(screenRight, forward), best);
   }
 
   updateCamera(dt) {

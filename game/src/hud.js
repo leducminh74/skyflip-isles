@@ -28,6 +28,9 @@ export class Hud {
     this.endSubtitle = document.getElementById('end-subtitle');
     this.endStats = document.getElementById('end-stats');
     this.flash = document.getElementById('flip-flash');
+    this.compass = document.getElementById('compass');
+    this.compassNeedle = document.getElementById('compass-needle');
+    this.compassDistance = document.getElementById('compass-distance');
     this.crystalTotal.textContent = String(RULES.crystalsNeeded);
     this.slots = [];
 
@@ -73,6 +76,21 @@ export class Hud {
       slot.classList.toggle('selected', Number(slot.dataset.block) === id);
     });
     this.blockName.textContent = BLOCKS[id]?.name ?? '';
+  }
+
+  /** `angle` is radians clockwise from straight ahead; null hides the compass. */
+  setCompass(angle, distance) {
+    if (angle === null || angle === undefined) {
+      this.compass.classList.add('hidden');
+      return;
+    }
+    this.compass.classList.remove('hidden');
+    this.compassNeedle.style.transform = `rotate(${angle}rad)`;
+    this.compassDistance.textContent = `${Math.max(1, Math.round(distance))} blocks`;
+  }
+
+  hideCompass() {
+    this.compass.classList.add('hidden');
   }
 
   pulseFlip() {
